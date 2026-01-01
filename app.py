@@ -218,6 +218,68 @@ def process_local_folder():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/browse-folder', methods=['POST'])
+def browse_folder():
+    """
+    Browse folder contents for folder picker.
+    Expects JSON: { "path": "..." }
+    Returns list of subdirectories.
+    """
+    data = request.get_json()
+    path = data.get('path', '')
+
+    # Default starting paths based on platform
+    if not path:
+        if is_wsl():
+            path = '/mnt/c/Users'
+        else:
+            path = os.path.expanduser('~')
+
+    # Normalize path
+    path = normalize_path(path) if path else os.path.expanduser('~')
+
+    try:
+        # Security check: ensure path exists and is a directory
+        if not os.path.exists(path):
+            return jsonify({'error': 'Path does not exist'}), 404
+
+        if not os.path.isdir(path):
+            return jsonify({'error': 'Path is not a directory'}), 400
+
+        # Get parent directory
+        parent = os.path.dirname(path) if path != '/' else None
+
+        # List directories
+        items = []
+        try:
+            entries = os.listdir(path)
+            for entry in sorted(entries):
+                entry_path = os.path.join(path, entry)
+                try:
+                    if os.path.isdir(entry_path):
+                        # Check if we have read permission
+                        if os.access(entry_path, os.R_OK):
+                            items.append({
+                                'name': entry,
+                                'path': entry_path,
+                                'type': 'directory'
+                            })
+                except PermissionError:
+                    continue
+        except PermissionError:
+            return jsonify({'error': 'Permission denied'}), 403
+
+        return jsonify({
+            'current_path': path,
+            'parent_path': parent,
+            'items': items
+        })
+
+    except Exception as e:
+        logger.error(f"Error browsing folder: {str(e)}")
+        return jsonify({'error': str(e)}), 500
+
+
 @app.route('/api/cleanup', methods=['POST'])
 def cleanup_session():
     """

@@ -94,7 +94,8 @@ class FileOrganizer:
             new_filename = self.generate_filename(
                 metadata['date'],
                 metadata['person_name'],
-                metadata['content'],
+                metadata['issuer_name'],
+                metadata['brief_summary'],
                 file_path.suffix
             )
             result['new_name'] = new_filename
@@ -132,20 +133,21 @@ class FileOrganizer:
 
         return result
 
-    def generate_filename(self, date, person_name, content, extension):
+    def generate_filename(self, date, person_name, issuer_name, brief_summary, extension):
         """
-        Generate filename in format: date-personName-content.ext
+        Generate filename in format: date-person.name-issuer.name-brief.summary.ext
 
         Args:
             date: Date string in YYYY-MM-DD format
-            person_name: Person's name
-            content: Content description
+            person_name: Person's name (with dots for spaces)
+            issuer_name: Issuer/organization name (with dots for spaces)
+            brief_summary: Brief summary (with dots for spaces)
             extension: File extension (including the dot)
 
         Returns:
             str: Generated filename
         """
-        parts = [date, person_name, content]
+        parts = [date, person_name, issuer_name, brief_summary]
         filename_base = '-'.join(parts)
         return f"{filename_base}{extension}"
 

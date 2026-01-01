@@ -1,6 +1,6 @@
 # File Organizer - AI-Powered File Renaming
 
-An intelligent file organization tool that uses OpenAI to automatically rename PDF and image files based on their content. The app extracts text from files, analyzes it using AI, and renames files in the format: `date-personName-content`.
+An intelligent file organization tool that uses OpenAI to automatically rename PDF and image files based on their content. The app extracts text from files, analyzes it using AI, and renames files in the format: `date-person.name-issuer.name-brief.summary`.
 
 ## Features
 
@@ -119,26 +119,32 @@ http://localhost:5000
 
 Files are renamed using the format:
 ```
-date-personName-content.extension
+date-person.name-issuer.name-brief.summary.extension
 ```
 
 **Examples:**
-- `2024-12-30-john-doe-invoice.pdf`
-- `2024-01-15-jane-smith-meeting-notes.pdf`
-- `2023-11-20-unknown-receipt.jpg`
+- `2024-12-30-john.doe-chase.bank-credit.card.statement.pdf`
+- `2024-01-15-jane.smith-google-employment.letter.pdf`
+- `2023-11-20-unknown-walmart-receipt.jpg`
+- `2024-03-10-bob.johnson-kaiser.permanente-lab.results.pdf`
 
 ### Metadata Extraction
 
 The AI analyzes file content to extract:
 - **Date**: Any date mentioned in the document (document date, event date, etc.)
 - **Person Name**: The most prominent person mentioned (sender, recipient, or subject)
-- **Content**: A brief 2-4 word description of the document
+  - Multi-word names use dots: `john.doe`, `jane.smith`
+- **Issuer Name**: The organization that issued the document (bank, company, government agency, etc.)
+  - Multi-word names use dots: `chase.bank`, `kaiser.permanente`
+- **Brief Summary**: A brief 2-4 word description of the document
+  - Multi-word summaries use dots: `credit.card.statement`, `employment.letter`
 
 ### Fallback Behavior
 
 - If no date is found: Uses current date
 - If no person name is found: Uses "unknown"
-- Content description is always generated based on document topic
+- If no issuer name is found: Uses "unknown"
+- Brief summary is always generated based on document topic
 
 ## API Endpoints
 

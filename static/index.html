@@ -293,13 +293,171 @@
         .hidden {
             display: none;
         }
+
+        /* Folder Browser Modal */
+        .modal {
+            display: none;
+            position: fixed;
+            z-index: 1000;
+            left: 0;
+            top: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0,0,0,0.5);
+        }
+
+        .modal.active {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        .modal-content {
+            background: white;
+            border-radius: 12px;
+            padding: 30px;
+            width: 90%;
+            max-width: 700px;
+            max-height: 80vh;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .modal-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 20px;
+        }
+
+        .modal-header h2 {
+            margin: 0;
+            color: #333;
+        }
+
+        .close-btn {
+            background: none;
+            border: none;
+            font-size: 28px;
+            color: #999;
+            cursor: pointer;
+            line-height: 1;
+            padding: 0;
+            width: 30px;
+            height: 30px;
+        }
+
+        .close-btn:hover {
+            color: #333;
+        }
+
+        .breadcrumb {
+            background: #f8f9fa;
+            padding: 12px;
+            border-radius: 6px;
+            margin-bottom: 15px;
+            font-size: 0.9em;
+            word-break: break-all;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .breadcrumb-path {
+            flex: 1;
+            color: #666;
+        }
+
+        .back-btn {
+            background: #667eea;
+            color: white;
+            border: none;
+            padding: 6px 12px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 0.9em;
+        }
+
+        .back-btn:disabled {
+            background: #ccc;
+            cursor: not-allowed;
+        }
+
+        .folder-list {
+            flex: 1;
+            overflow-y: auto;
+            border: 2px solid #e0e0e0;
+            border-radius: 6px;
+            padding: 10px;
+            margin-bottom: 15px;
+            min-height: 300px;
+        }
+
+        .folder-item {
+            padding: 12px;
+            border-radius: 6px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            transition: background 0.2s;
+        }
+
+        .folder-item:hover {
+            background: #f0f1ff;
+        }
+
+        .folder-icon {
+            font-size: 1.5em;
+        }
+
+        .folder-name {
+            flex: 1;
+        }
+
+        .browse-btn {
+            background: #667eea;
+            color: white;
+            border: none;
+            padding: 10px 16px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 0.9em;
+            margin-left: 10px;
+        }
+
+        .browse-btn:hover {
+            background: #5568d3;
+        }
+
+        .input-with-browse {
+            display: flex;
+            gap: 10px;
+            align-items: center;
+        }
+
+        .input-with-browse input {
+            flex: 1;
+        }
+
+        .modal-actions {
+            display: flex;
+            gap: 10px;
+            justify-content: flex-end;
+        }
+
+        .empty-state {
+            text-align: center;
+            color: #999;
+            padding: 40px 20px;
+        }
     </style>
 </head>
 <body>
     <div class="container">
         <div class="header">
             <h1>File Organizer</h1>
-            <p>AI-powered file renaming using OpenAI - Automatically organize your PDFs and images</p>
+            <p>AI-powered file renaming using OpenAI - Format: date-person.name-issuer.name-brief.summary</p>
         </div>
 
         <div class="card">
@@ -331,7 +489,10 @@
             <div id="local-tab" class="tab-content">
                 <div class="input-group">
                     <label for="folderPath">Folder Path:</label>
-                    <input type="text" id="folderPath" placeholder="e.g., /mnt/c/Users/sohut/Dropbox/Scans-phone">
+                    <div class="input-with-browse">
+                        <input type="text" id="folderPath" placeholder="e.g., /mnt/c/Users/sohut/Dropbox/Scans-phone">
+                        <button class="browse-btn" onclick="openFolderBrowser('folderPath')">Browse...</button>
+                    </div>
                     <small style="color: #666; display: block; margin-top: 5px;">
                         Windows paths like C:\Users\... will be automatically converted to /mnt/c/Users/...
                     </small>
@@ -339,7 +500,10 @@
 
                 <div class="input-group">
                     <label for="outputFolder">Output Folder (optional - leave empty to rename in place):</label>
-                    <input type="text" id="outputFolder" placeholder="e.g., /home/user/organized">
+                    <div class="input-with-browse">
+                        <input type="text" id="outputFolder" placeholder="e.g., /home/user/organized">
+                        <button class="browse-btn" onclick="openFolderBrowser('outputFolder')">Browse...</button>
+                    </div>
                 </div>
 
                 <div class="checkbox-group">
@@ -352,6 +516,29 @@
 
             <!-- Results Section -->
             <div id="resultsSection" class="results hidden"></div>
+        </div>
+    </div>
+
+    <!-- Folder Browser Modal -->
+    <div id="folderBrowserModal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2>Select Folder</h2>
+                <button class="close-btn" onclick="closeFolderBrowser()">&times;</button>
+            </div>
+
+            <div class="breadcrumb">
+                <button class="back-btn" id="backBtn" onclick="navigateUp()">Up</button>
+                <div class="breadcrumb-path" id="currentPath">/</div>
+            </div>
+
+            <div class="folder-list" id="folderList">
+                <div class="empty-state">Loading...</div>
+            </div>
+
+            <div class="modal-actions">
+                <button class="btn" style="width: auto;" onclick="selectCurrentFolder()">Select This Folder</button>
+            </div>
         </div>
     </div>
 
@@ -546,7 +733,13 @@
                         </div>
                         <div class="result-details">
                             ${item.metadata ? `
-                                <div><strong>Extracted:</strong> Date: ${item.metadata.date} | Person: ${item.metadata.person_name} | Content: ${item.metadata.content}</div>
+                                <div><strong>Extracted:</strong></div>
+                                <div style="margin-left: 15px;">
+                                    Date: ${item.metadata.date}<br>
+                                    Person: ${item.metadata.person_name}<br>
+                                    Issuer: ${item.metadata.issuer_name}<br>
+                                    Summary: ${item.metadata.brief_summary}
+                                </div>
                             ` : ''}
                             ${item.new_name ? `
                                 <div class="result-arrow">↓ Renamed to</div>
@@ -575,6 +768,97 @@
         function hideLoading() {
             // Loading will be replaced by results
         }
+
+        // Folder Browser Functions
+        let currentBrowsePath = '';
+        let targetInputId = '';
+
+        async function openFolderBrowser(inputId) {
+            targetInputId = inputId;
+            const currentValue = document.getElementById(inputId).value;
+            currentBrowsePath = currentValue || '';
+
+            const modal = document.getElementById('folderBrowserModal');
+            modal.classList.add('active');
+
+            await loadFolderContents(currentBrowsePath);
+        }
+
+        function closeFolderBrowser() {
+            const modal = document.getElementById('folderBrowserModal');
+            modal.classList.remove('active');
+        }
+
+        async function loadFolderContents(path) {
+            try {
+                const response = await fetch('/api/browse-folder', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ path: path })
+                });
+
+                const data = await response.json();
+
+                if (response.ok) {
+                    currentBrowsePath = data.current_path;
+                    displayFolderContents(data);
+                } else {
+                    alert('Error: ' + data.error);
+                }
+            } catch (error) {
+                alert('Error loading folder: ' + error.message);
+            }
+        }
+
+        function displayFolderContents(data) {
+            const folderList = document.getElementById('folderList');
+            const currentPathEl = document.getElementById('currentPath');
+            const backBtn = document.getElementById('backBtn');
+
+            currentPathEl.textContent = data.current_path;
+            backBtn.disabled = !data.parent_path;
+
+            if (data.items.length === 0) {
+                folderList.innerHTML = '<div class="empty-state">No subdirectories found</div>';
+                return;
+            }
+
+            let html = '';
+            data.items.forEach(item => {
+                html += `
+                    <div class="folder-item" onclick="navigateToFolder('${item.path.replace(/'/g, "\\'")}')">
+                        <span class="folder-icon">📁</span>
+                        <span class="folder-name">${item.name}</span>
+                    </div>
+                `;
+            });
+
+            folderList.innerHTML = html;
+        }
+
+        async function navigateToFolder(path) {
+            await loadFolderContents(path);
+        }
+
+        async function navigateUp() {
+            const backBtn = document.getElementById('backBtn');
+            if (backBtn.disabled) return;
+
+            const parentPath = currentBrowsePath.split('/').slice(0, -1).join('/') || '/';
+            await loadFolderContents(parentPath);
+        }
+
+        function selectCurrentFolder() {
+            document.getElementById(targetInputId).value = currentBrowsePath;
+            closeFolderBrowser();
+        }
+
+        // Close modal when clicking outside
+        document.getElementById('folderBrowserModal').addEventListener('click', function(e) {
+            if (e.target === this) {
+                closeFolderBrowser();
+            }
+        });
     </script>
 </body>
 </html>
