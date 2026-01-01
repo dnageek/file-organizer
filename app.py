@@ -1,0 +1,251 @@
+"""
+Flask web application for File Organizer.
+"""
+import os
+import json
+from flask import Flask, request, jsonify, send_from_directory
+from flask_cors import CORS
+from werkzeug.utils import secure_filename
+from pathlib import Path
+from dotenv import load_dotenv
+from file_organizer import FileOrganizer
+from path_utils import normalize_path, format_path_for_display, is_wsl
+import logging
+import tempfile
+import shutil
+
+# Load environment variables
+load_dotenv()
+
+# Configure logging
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+)
+logger = logging.getLogger(__name__)
+
+# Initialize Flask app
+app = Flask(__name__, static_folder='static')
+CORS(app)
+
+# Configuration
+app.config['MAX_CONTENT_LENGTH'] = 50 * 1024 * 1024  # 50MB max file size
+app.config['UPLOAD_FOLDER'] = 'uploads'
+app.config['PROCESSED_FOLDER'] = 'processed'
+
+# Create necessary folders
+Path(app.config['UPLOAD_FOLDER']).mkdir(exist_ok=True)
+Path(app.config['PROCESSED_FOLDER']).mkdir(exist_ok=True)
+
+# Initialize file organizer
+try:
+    file_organizer = FileOrganizer(api_key=os.getenv('OPENAI_API_KEY'))
+    logger.info("File organizer initialized successfully")
+except Exception as e:
+    logger.error(f"Failed to initialize file organizer: {e}")
+    file_organizer = None
+
+
+@app.route('/')
+def index():
+    """Serve the main web interface."""
+    return send_from_directory('static', 'index.html')
+
+
+@app.route('/api/health', methods=['GET'])
+def health_check():
+    """Health check endpoint."""
+    return jsonify({
+        'status': 'healthy',
+        'organizer_ready': file_organizer is not None
+    })
+
+
+@app.route('/api/upload', methods=['POST'])
+def upload_files():
+    """
+    Upload files for processing.
+    Accepts multiple files via multipart/form-data.
+    """
+    if not file_organizer:
+        return jsonify({'error': 'File organizer not initialized. Check OpenAI API key.'}), 500
+
+    if 'files' not in request.files:
+        return jsonify({'error': 'No files provided'}), 400
+
+    files = request.files.getlist('files')
+    if not files or all(f.filename == '' for f in files):
+        return jsonify({'error': 'No files selected'}), 400
+
+    # Create a unique session folder for this upload batch
+    session_id = os.urandom(8).hex()
+    session_upload_folder = Path(app.config['UPLOAD_FOLDER']) / session_id
+    session_processed_folder = Path(app.config['PROCESSED_FOLDER']) / session_id
+    session_upload_folder.mkdir(parents=True, exist_ok=True)
+    session_processed_folder.mkdir(parents=True, exist_ok=True)
+
+    uploaded_files = []
+
+    # Save uploaded files
+    for file in files:
+        if file and file.filename:
+            filename = secure_filename(file.filename)
+            file_path = session_upload_folder / filename
+            file.save(str(file_path))
+            uploaded_files.append(str(file_path))
+            logger.info(f"Uploaded file: {filename}")
+
+    return jsonify({
+        'message': f'Successfully uploaded {len(uploaded_files)} files',
+        'session_id': session_id,
+        'file_count': len(uploaded_files)
+    })
+
+
+@app.route('/api/process', methods=['POST'])
+def process_files():
+    """
+    Process uploaded files.
+    Expects JSON: { "session_id": "...", "dry_run": false }
+    """
+    if not file_organizer:
+        return jsonify({'error': 'File organizer not initialized. Check OpenAI API key.'}), 500
+
+    data = request.get_json()
+    if not data or 'session_id' not in data:
+        return jsonify({'error': 'session_id is required'}), 400
+
+    session_id = data['session_id']
+    dry_run = data.get('dry_run', False)
+
+    session_upload_folder = Path(app.config['UPLOAD_FOLDER']) / session_id
+    session_processed_folder = Path(app.config['PROCESSED_FOLDER']) / session_id
+
+    if not session_upload_folder.exists():
+        return jsonify({'error': 'Invalid session_id or files not found'}), 404
+
+    try:
+        # Process all files in the session folder
+        results = file_organizer.process_folder(
+            folder_path=str(session_upload_folder),
+            output_folder=str(session_processed_folder) if not dry_run else None,
+            dry_run=dry_run
+        )
+
+        # Calculate statistics
+        success_count = sum(1 for r in results if r['status'] == 'success')
+        error_count = sum(1 for r in results if r['status'] == 'error')
+        warning_count = sum(1 for r in results if r['status'] == 'warning')
+
+        response = {
+            'message': 'Processing completed',
+            'session_id': session_id,
+            'dry_run': dry_run,
+            'total_files': len(results),
+            'success': success_count,
+            'errors': error_count,
+            'warnings': warning_count,
+            'results': results
+        }
+
+        logger.info(f"Processed {len(results)} files: {success_count} success, {error_count} errors")
+
+        return jsonify(response)
+
+    except Exception as e:
+        logger.error(f"Error processing files: {str(e)}")
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/process-local', methods=['POST'])
+def process_local_folder():
+    """
+    Process files from a local folder path.
+    Expects JSON: { "folder_path": "...", "output_folder": "...", "dry_run": false }
+    """
+    if not file_organizer:
+        return jsonify({'error': 'File organizer not initialized. Check OpenAI API key.'}), 500
+
+    data = request.get_json()
+    if not data or 'folder_path' not in data:
+        return jsonify({'error': 'folder_path is required'}), 400
+
+    folder_path = data['folder_path']
+    output_folder = data.get('output_folder')
+    dry_run = data.get('dry_run', False)
+
+    # Normalize paths (handles Windows paths in WSL)
+    folder_path = normalize_path(folder_path)
+    if output_folder:
+        output_folder = normalize_path(output_folder)
+
+    logger.info(f"Processing folder: {format_path_for_display(data['folder_path'])}")
+
+    if not os.path.exists(folder_path):
+        error_msg = f'Folder does not exist: {folder_path}'
+        if is_wsl():
+            error_msg += '\n\nTip: In WSL, use paths like /mnt/c/Users/... instead of C:\\Users\\...'
+        return jsonify({'error': error_msg}), 404
+
+    try:
+        results = file_organizer.process_folder(
+            folder_path=folder_path,
+            output_folder=output_folder,
+            dry_run=dry_run
+        )
+
+        success_count = sum(1 for r in results if r['status'] == 'success')
+        error_count = sum(1 for r in results if r['status'] == 'error')
+        warning_count = sum(1 for r in results if r['status'] == 'warning')
+
+        response = {
+            'message': 'Processing completed',
+            'folder_path': folder_path,
+            'dry_run': dry_run,
+            'total_files': len(results),
+            'success': success_count,
+            'errors': error_count,
+            'warnings': warning_count,
+            'results': results
+        }
+
+        logger.info(f"Processed local folder: {success_count} success, {error_count} errors")
+
+        return jsonify(response)
+
+    except Exception as e:
+        logger.error(f"Error processing local folder: {str(e)}")
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/cleanup', methods=['POST'])
+def cleanup_session():
+    """
+    Clean up session files.
+    Expects JSON: { "session_id": "..." }
+    """
+    data = request.get_json()
+    if not data or 'session_id' not in data:
+        return jsonify({'error': 'session_id is required'}), 400
+
+    session_id = data['session_id']
+
+    try:
+        session_upload_folder = Path(app.config['UPLOAD_FOLDER']) / session_id
+        session_processed_folder = Path(app.config['PROCESSED_FOLDER']) / session_id
+
+        if session_upload_folder.exists():
+            shutil.rmtree(session_upload_folder)
+
+        if session_processed_folder.exists():
+            shutil.rmtree(session_processed_folder)
+
+        return jsonify({'message': 'Session cleaned up successfully'})
+
+    except Exception as e:
+        logger.error(f"Error cleaning up session: {str(e)}")
+        return jsonify({'error': str(e)}), 500
+
+
+if __name__ == '__main__':
+    app.run(host='0.0.0.0', port=5000, debug=True)
