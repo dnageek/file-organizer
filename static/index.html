@@ -451,6 +451,91 @@
             color: #999;
             padding: 40px 20px;
         }
+
+        .shortcuts-section {
+            background: #f8f9ff;
+            border-radius: 6px;
+            padding: 15px;
+            margin-bottom: 15px;
+        }
+
+        .shortcuts-title {
+            font-size: 0.9em;
+            font-weight: 600;
+            color: #667eea;
+            margin-bottom: 10px;
+        }
+
+        .shortcuts-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+            gap: 8px;
+        }
+
+        .shortcut-item {
+            background: white;
+            padding: 10px;
+            border-radius: 6px;
+            cursor: pointer;
+            text-align: center;
+            transition: all 0.2s;
+            border: 2px solid transparent;
+            font-size: 0.85em;
+        }
+
+        .shortcut-item:hover {
+            border-color: #667eea;
+            transform: translateY(-2px);
+            box-shadow: 0 2px 8px rgba(102, 126, 234, 0.2);
+        }
+
+        .shortcut-icon {
+            font-size: 1.5em;
+            margin-bottom: 5px;
+        }
+
+        .folder-list-header {
+            font-size: 0.9em;
+            font-weight: 600;
+            color: #333;
+            margin-bottom: 10px;
+        }
+
+        .accept-btn {
+            background: #4caf50;
+            color: white;
+            border: none;
+            padding: 8px 16px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 0.9em;
+            transition: all 0.2s;
+        }
+
+        .accept-btn:hover {
+            background: #45a049;
+        }
+
+        .accept-btn:disabled {
+            background: #ccc;
+            cursor: not-allowed;
+        }
+
+        .result-actions {
+            margin-top: 12px;
+            display: flex;
+            gap: 10px;
+            align-items: center;
+        }
+
+        .accepted-badge {
+            background: #4caf50;
+            color: white;
+            padding: 4px 12px;
+            border-radius: 12px;
+            font-size: 0.85em;
+            font-weight: 600;
+        }
     </style>
 </head>
 <body>
@@ -532,6 +617,12 @@
                 <div class="breadcrumb-path" id="currentPath">/</div>
             </div>
 
+            <div id="shortcutsSection" class="shortcuts-section" style="display: none;">
+                <div class="shortcuts-title">Quick Access</div>
+                <div id="shortcutsGrid" class="shortcuts-grid"></div>
+            </div>
+
+            <div class="folder-list-header">Folders:</div>
             <div class="folder-list" id="folderList">
                 <div class="empty-state">Loading...</div>
             </div>
@@ -545,6 +636,20 @@
     <script>
         let sessionId = null;
         let selectedFiles = [];
+
+        // Load saved paths on page load
+        window.addEventListener('DOMContentLoaded', function() {
+            const savedFolderPath = localStorage.getItem('lastFolderPath');
+            const savedOutputFolder = localStorage.getItem('lastOutputFolder');
+
+            if (savedFolderPath) {
+                document.getElementById('folderPath').value = savedFolderPath;
+            }
+
+            if (savedOutputFolder) {
+                document.getElementById('outputFolder').value = savedOutputFolder;
+            }
+        });
 
         function switchTab(tabName) {
             document.querySelectorAll('.tab').forEach(tab => tab.classList.remove('active'));
@@ -670,6 +775,12 @@
                 return;
             }
 
+            // Save paths to localStorage
+            localStorage.setItem('lastFolderPath', folderPath);
+            if (outputFolder) {
+                localStorage.setItem('lastOutputFolder', outputFolder);
+            }
+
             try {
                 showLoading('Processing local folder...');
 
@@ -697,9 +808,15 @@
             }
         }
 
+        // Store current processing context
+        let currentProcessingContext = null;
+
         function displayResults(result) {
             const resultsSection = document.getElementById('resultsSection');
             resultsSection.classList.remove('hidden');
+
+            // Store context for accept actions
+            currentProcessingContext = result;
 
             let html = `
                 <div class="summary">
@@ -720,16 +837,19 @@
                         <div class="summary-label">Warnings</div>
                     </div>
                 </div>
+                ${result.dry_run ? '<div style="background: #fff3cd; padding: 15px; border-radius: 8px; margin-bottom: 20px; color: #856404;"><strong>Preview Mode:</strong> No files were actually renamed. Click "Accept" on individual files to apply the changes.</div>' : ''}
                 <h3>Processing Results:</h3>
             `;
 
-            result.results.forEach(item => {
+            result.results.forEach((item, index) => {
                 const statusClass = item.status;
+                const itemId = `result-item-${index}`;
+
                 html += `
-                    <div class="result-item">
+                    <div class="result-item" id="${itemId}">
                         <div class="result-header">
                             <span class="result-filename">${item.original_name}</span>
-                            <span class="status ${statusClass}">${item.status.toUpperCase()}</span>
+                            <span class="status ${statusClass}" id="${itemId}-status">${item.status.toUpperCase()}</span>
                         </div>
                         <div class="result-details">
                             ${item.metadata ? `
@@ -746,6 +866,11 @@
                                 <div><strong>${item.new_name}</strong></div>
                             ` : ''}
                             ${item.error ? `<div style="color: #d32f2f; margin-top: 8px;">Error: ${item.error}</div>` : ''}
+                            ${result.dry_run && item.status === 'success' && item.new_name ? `
+                                <div class="result-actions" id="${itemId}-actions">
+                                    <button class="accept-btn" onclick="acceptRename(${index})">Accept & Rename</button>
+                                </div>
+                            ` : ''}
                         </div>
                     </div>
                 `;
@@ -814,10 +939,30 @@
             const folderList = document.getElementById('folderList');
             const currentPathEl = document.getElementById('currentPath');
             const backBtn = document.getElementById('backBtn');
+            const shortcutsSection = document.getElementById('shortcutsSection');
+            const shortcutsGrid = document.getElementById('shortcutsGrid');
 
             currentPathEl.textContent = data.current_path;
             backBtn.disabled = !data.parent_path;
 
+            // Display shortcuts if available
+            if (data.shortcuts && data.shortcuts.length > 0) {
+                shortcutsSection.style.display = 'block';
+                let shortcutsHtml = '';
+                data.shortcuts.forEach(shortcut => {
+                    shortcutsHtml += `
+                        <div class="shortcut-item" onclick="navigateToFolder('${shortcut.path.replace(/'/g, "\\'")}')">
+                            <div class="shortcut-icon">${shortcut.icon}</div>
+                            <div>${shortcut.name}</div>
+                        </div>
+                    `;
+                });
+                shortcutsGrid.innerHTML = shortcutsHtml;
+            } else {
+                shortcutsSection.style.display = 'none';
+            }
+
+            // Display folder list
             if (data.items.length === 0) {
                 folderList.innerHTML = '<div class="empty-state">No subdirectories found</div>';
                 return;
@@ -850,6 +995,14 @@
 
         function selectCurrentFolder() {
             document.getElementById(targetInputId).value = currentBrowsePath;
+
+            // Save to localStorage based on which input was being browsed
+            if (targetInputId === 'folderPath') {
+                localStorage.setItem('lastFolderPath', currentBrowsePath);
+            } else if (targetInputId === 'outputFolder') {
+                localStorage.setItem('lastOutputFolder', currentBrowsePath);
+            }
+
             closeFolderBrowser();
         }
 
@@ -859,6 +1012,51 @@
                 closeFolderBrowser();
             }
         });
+
+        // Accept individual file rename
+        async function acceptRename(index) {
+            if (!currentProcessingContext || !currentProcessingContext.results[index]) {
+                alert('Error: File information not found');
+                return;
+            }
+
+            const item = currentProcessingContext.results[index];
+            const itemId = `result-item-${index}`;
+            const actionsDiv = document.getElementById(`${itemId}-actions`);
+            const statusSpan = document.getElementById(`${itemId}-status`);
+
+            // Disable button and show loading
+            const btn = actionsDiv.querySelector('.accept-btn');
+            btn.disabled = true;
+            btn.textContent = 'Processing...';
+
+            try {
+                const response = await fetch('/api/accept-rename', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        original_path: item.original_path,
+                        new_name: item.new_name,
+                        output_folder: currentProcessingContext.output_folder || null
+                    })
+                });
+
+                const result = await response.json();
+
+                if (response.ok) {
+                    // Update UI to show success
+                    actionsDiv.innerHTML = '<span class="accepted-badge">✓ Renamed</span>';
+                    statusSpan.className = 'status success';
+                    statusSpan.textContent = 'RENAMED';
+                } else {
+                    throw new Error(result.error || 'Unknown error');
+                }
+            } catch (error) {
+                btn.disabled = false;
+                btn.textContent = 'Accept & Rename';
+                alert('Error renaming file: ' + error.message);
+            }
+        }
     </script>
 </body>
 </html>

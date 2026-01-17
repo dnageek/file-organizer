@@ -140,6 +140,7 @@ def process_files():
         response = {
             'message': 'Processing completed',
             'session_id': session_id,
+            'output_folder': str(session_processed_folder) if not dry_run else None,
             'dry_run': dry_run,
             'total_files': len(results),
             'success': success_count,
@@ -201,6 +202,7 @@ def process_local_folder():
         response = {
             'message': 'Processing completed',
             'folder_path': folder_path,
+            'output_folder': output_folder,
             'dry_run': dry_run,
             'total_files': len(results),
             'success': success_count,
@@ -223,7 +225,7 @@ def browse_folder():
     """
     Browse folder contents for folder picker.
     Expects JSON: { "path": "..." }
-    Returns list of subdirectories.
+    Returns list of subdirectories and quick access shortcuts.
     """
     data = request.get_json()
     path = data.get('path', '')
@@ -269,14 +271,155 @@ def browse_folder():
         except PermissionError:
             return jsonify({'error': 'Permission denied'}), 403
 
+        # Get quick access shortcuts
+        shortcuts = get_quick_access_shortcuts()
+
         return jsonify({
             'current_path': path,
             'parent_path': parent,
-            'items': items
+            'items': items,
+            'shortcuts': shortcuts
         })
 
     except Exception as e:
         logger.error(f"Error browsing folder: {str(e)}")
+        return jsonify({'error': str(e)}), 500
+
+
+def get_quick_access_shortcuts():
+    """Get quick access shortcuts for common locations."""
+    shortcuts = []
+
+    if is_wsl():
+        # Common Windows locations accessible from WSL
+        username = os.environ.get('USER', 'sohut')
+
+        # Try to detect Windows username
+        try:
+            users_dir = '/mnt/c/Users'
+            if os.path.exists(users_dir):
+                user_folders = [d for d in os.listdir(users_dir)
+                               if os.path.isdir(os.path.join(users_dir, d))
+                               and d not in ['Public', 'Default', 'All Users']]
+                if user_folders:
+                    # Use the first non-system user or try to match current user
+                    win_username = user_folders[0]
+                    for folder in user_folders:
+                        if folder.lower() == username.lower():
+                            win_username = folder
+                            break
+
+                    common_paths = {
+                        'Desktop': f'/mnt/c/Users/{win_username}/Desktop',
+                        'Documents': f'/mnt/c/Users/{win_username}/Documents',
+                        'Downloads': f'/mnt/c/Users/{win_username}/Downloads',
+                        'Pictures': f'/mnt/c/Users/{win_username}/Pictures',
+                        'Dropbox': f'/mnt/c/Users/{win_username}/Dropbox',
+                        'OneDrive': f'/mnt/c/Users/{win_username}/OneDrive',
+                        'Home': f'/mnt/c/Users/{win_username}',
+                        'C: Drive': '/mnt/c',
+                    }
+
+                    for name, path in common_paths.items():
+                        if os.path.exists(path) and os.access(path, os.R_OK):
+                            shortcuts.append({
+                                'name': name,
+                                'path': path,
+                                'icon': '⭐'
+                            })
+        except Exception as e:
+            logger.error(f"Error getting shortcuts: {e}")
+    else:
+        # Unix/Linux shortcuts
+        home = os.path.expanduser('~')
+        common_paths = {
+            'Home': home,
+            'Desktop': os.path.join(home, 'Desktop'),
+            'Documents': os.path.join(home, 'Documents'),
+            'Downloads': os.path.join(home, 'Downloads'),
+            'Pictures': os.path.join(home, 'Pictures'),
+        }
+
+        for name, path in common_paths.items():
+            if os.path.exists(path) and os.access(path, os.R_OK):
+                shortcuts.append({
+                    'name': name,
+                    'path': path,
+                    'icon': '⭐'
+                })
+
+    return shortcuts
+
+
+@app.route('/api/accept-rename', methods=['POST'])
+def accept_rename():
+    """
+    Accept and apply a single file rename from preview.
+    Expects JSON: { "original_path": "...", "new_name": "..." }
+    """
+    if not file_organizer:
+        return jsonify({'error': 'File organizer not initialized. Check OpenAI API key.'}), 500
+
+    data = request.get_json()
+    if not data or 'original_path' not in data or 'new_name' not in data:
+        return jsonify({'error': 'original_path and new_name are required'}), 400
+
+    original_path = data['original_path']
+    new_name = data['new_name']
+    output_folder = data.get('output_folder')
+
+    # Normalize paths
+    original_path = normalize_path(original_path)
+    if output_folder:
+        output_folder = normalize_path(output_folder)
+
+    try:
+        from pathlib import Path
+
+        original_file = Path(original_path)
+
+        if not original_file.exists():
+            return jsonify({'error': f'File does not exist: {original_path}'}), 404
+
+        # Determine target directory
+        if output_folder:
+            target_dir = Path(output_folder)
+            target_dir.mkdir(parents=True, exist_ok=True)
+        else:
+            target_dir = original_file.parent
+
+        new_path = target_dir / new_name
+
+        # Handle filename conflicts
+        if new_path.exists() and new_path != original_file:
+            counter = 1
+            stem = new_path.stem
+            extension = new_path.suffix
+            while new_path.exists():
+                new_stem = f"{stem}_{counter}"
+                new_path = target_dir / f"{new_stem}{extension}"
+                counter += 1
+            new_name = new_path.name
+
+        # Perform the rename/copy
+        if output_folder:
+            shutil.copy2(original_file, new_path)
+            logger.info(f"Copied: {original_file.name} -> {new_path.name}")
+            action = 'copied'
+        else:
+            original_file.rename(new_path)
+            logger.info(f"Renamed: {original_file.name} -> {new_path.name}")
+            action = 'renamed'
+
+        return jsonify({
+            'status': 'success',
+            'action': action,
+            'new_path': str(new_path),
+            'new_name': new_name
+        })
+
+    except Exception as e:
+        logger.error(f"Error renaming file: {str(e)}")
         return jsonify({'error': str(e)}), 500
 
 
